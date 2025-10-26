@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>xsukax Text to Video Maker</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+    <style>
+        body { background: #f8f9fa; }
+        #editor { height: 600px; border: 1px solid #dee2e6; }
+        #canvas { border: 1px solid #dee2e6; background: #000; max-width: 100%; }
+        .progress-container { min-height: 30px; }
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-dark bg-primary">
+        <div class="container-fluid">
+            <span class="navbar-brand mb-0 h1"><i class="bi bi-film"></i> xsukax Text to Video Maker</span>
+        </div>
+    </nav>
+
+    <div class="container-fluid mt-4">
+        <div class="row">
+            <div class="col-lg-6">
+                <div class="card shadow-sm mb-4">
+                    <div class="card-header bg-white">
+                        <h5 class="mb-0"><i class="bi bi-code-square"></i> Video Script Editor</h5>
+                    </div>
+                    <div class="card-body p-0">
+                        <div id="editor"></div>
+                    </div>
+                </div>
+                
+                <div class="card shadow-sm">
+                    <div class="card-header bg-white">
+                        <h6 class="mb-0"><i class="bi bi-info-circle"></i> Syntax Guide</h6>
+                    </div>
+                    <div class="card-body">
+                        <small>
+                            <strong>Video Properties:</strong> duration, fps, width, height<br>
+                            <strong>Commands:</strong> background, text, rectangle, circle, line<br>
+                            <strong>Format:</strong> <code>frame 0-30: command: params</code><br>
+                            <strong>Colors:</strong> Use hex (#FF0000) or named colors (red, blue)<br>
+                            <strong>Text:</strong> <code>text: text: "Hello", x: 100, y: 100, size: 32, color: white</code>
+                        </small>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="card shadow-sm mb-4">
+                    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0"><i class="bi bi-play-circle"></i> Preview & Export</h5>
+                        <div>
+                            <button id="generateBtn" class="btn btn-success btn-sm me-2">
+                                <i class="bi bi-play-fill"></i> Generate Video
+                            </button>
+                            <button id="downloadBtn" class="btn btn-primary btn-sm" disabled>
+                                <i class="bi bi-download"></i> Download
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="text-center mb-3">
+                            <canvas id="canvas" width="1280" height="720"></canvas>
+                        </div>
+                        <div class="progress-container">
+                            <div id="status" class="alert alert-info d-none"></div>
+                            <div class="progress d-none" id="progressBar">
+                                <div class="progress-bar progress-bar-striped progress-bar-animated" 
+                                     role="progressbar" style="width: 0%"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm">
+                    <div class="card-header bg-white">
+                        <h6 class="mb-0"><i class="bi bi-gear"></i> Video Info</h6>
+                    </div>
+                    <div class="card-body">
+                        <div id="videoInfo" class="small text-muted">
+                            Configure your video using the script editor
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+    <script>
+        let editor;
+        let videoBlob = null;
+
+        const defaultCode = `# Video Configuration
+duration: 3
+fps: 30
+width: 1280
+height: 720
+
+# Animation: Fade in title
+frame 0-30:
+  background: #1a1a2e
+  text: text: "xsukax Text to Video", x: 640, y: 300, size: 72, color: #ffffff, align: center
+
+frame 30-60:
+  background: #1a1a2e
+  text: text: "xsukax Text to Video", x: 640, y: 300, size: 72, color: #ffffff, align: center
+  text: text: "Create videos with code", x: 640, y: 400, size: 36, color: #16c79a, align: center
+
+# Animation: Shapes
+frame 60-90:
+  background: #0f3460
+  circle: x: 250, y: 360, radius: 100, color: #e94560
+  circle: x: 1030, y: 360, radius: 100, color: #16c79a
+  text: text: "Simple & Powerful", x: 640, y: 360, size: 48, color: #ffffff, align: center`;
+
+        // Initialize Monaco Editor
+        require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' }});
+        require(['vs/editor/editor.main'], function() {
+            editor = monaco.editor.create(document.getElementById('editor'), {
+                value: defaultCode,
+                language: 'yaml',
+                theme: 'vs-dark',
+                minimap: { enabled: false },
+                fontSize: 14,
+                lineNumbers: 'on',
+                automaticLayout: true
+            });
+        });
+
+        // Parse video script
+        function parseScript(script) {
+            const lines = script.split('\n');
+            const config = { duration: 5, fps: 30, width: 1280, height: 720 };
+            const frames = [];
+            let currentFrame = null;
+
+            for (let line of lines) {
+                line = line.trim();
+                if (!line || line.startsWith('#')) continue;
+
+                // Parse config
+                if (line.includes(':') && !line.startsWith('frame')) {
+                    const parts = line.split(':');
+                    if (parts.length === 2) {
+                        const key = parts[0].trim();
+                        const value = parts[1].trim();
+                        if (['duration', 'fps', 'width', 'height'].includes(key)) {
+                            config[key] = parseInt(value);
+                        }
+                    }
+                }
+
+                // Parse frame ranges
+                if (line.startsWith('frame')) {
+                    const match = line.match(/frame\s+(\d+)-(\d+):/);
+                    if (match) {
+                        currentFrame = {
+                            start: parseInt(match[1]),
+                            end: parseInt(match[2]),
+                            commands: []
+                        };
+                        frames.push(currentFrame);
+                    }
+                }
+                // Parse commands
+                else if (currentFrame && line.includes(':')) {
+                    const colonIndex = line.indexOf(':');
+                    const command = line.substring(0, colonIndex).trim();
+                    const params = line.substring(colonIndex + 1).trim();
+                    currentFrame.commands.push({ command, params });
+                }
+            }
+
+            return { config, frames };
+        }
+
+        // Parse command parameters
+        function parseParams(params) {
+            const result = {};
+            
+            // Handle quoted strings (for text values)
+            const quoteRegex = /"([^"]*)"/g;
+            const quotes = [];
+            let match;
+            while ((match = quoteRegex.exec(params)) !== null) {
+                quotes.push(match[1]);
+            }
+            
+            // Parse key-value pairs
+            const kvRegex = /(\w+):\s*([^,]+)/g;
+            let kvMatch;
+            let quoteIndex = 0;
+            
+            while ((kvMatch = kvRegex.exec(params)) !== null) {
+                let key = kvMatch[1];
+                let value = kvMatch[2].trim();
+                
+                // If value is a quoted string, get it from quotes array
+                if (value.startsWith('"') && value.endsWith('"')) {
+                    value = quotes[quoteIndex++];
+                } 
+                // If value is just a color code or word, keep as is
+                else if (value.startsWith('#') || isNaN(value)) {
+                    value = value.replace(/,$/, ''); // Remove trailing comma
+                }
+                // Otherwise parse as number
+                else if (!isNaN(value)) {
+                    value = parseFloat(value);
+                }
+                
+                result[key] = value;
+            }
+            
+            return result;
+        }
+
+        // Render frame
+        function renderFrame(ctx, frameNum, frames, width, height) {
+            ctx.clearRect(0, 0, width, height);
+            
+            for (const frame of frames) {
+                if (frameNum >= frame.start && frameNum <= frame.end) {
+                    for (const { command, params } of frame.commands) {
+                        const p = parseParams(params);
+                        
+                        switch(command) {
+                            case 'background':
+                                ctx.fillStyle = params.trim();
+                                ctx.fillRect(0, 0, width, height);
+                                break;
+                                
+                            case 'text':
+                                ctx.font = `${p.size || 32}px Arial`;
+                                ctx.fillStyle = p.color || '#ffffff';
+                                ctx.textAlign = p.align || 'left';
+                                ctx.textBaseline = 'middle';
+                                if (p.text) {
+                                    ctx.fillText(p.text, p.x || 0, p.y || 0);
+                                }
+                                break;
+                                
+                            case 'rectangle':
+                                ctx.fillStyle = p.color || '#ffffff';
+                                ctx.fillRect(p.x || 0, p.y || 0, p.width || 100, p.height || 100);
+                                break;
+                                
+                            case 'circle':
+                                ctx.fillStyle = p.color || '#ffffff';
+                                ctx.beginPath();
+                                ctx.arc(p.x || 0, p.y || 0, p.radius || 50, 0, Math.PI * 2);
+                                ctx.fill();
+                                break;
+                                
+                            case 'line':
+                                ctx.strokeStyle = p.color || '#ffffff';
+                                ctx.lineWidth = p.width || 2;
+                                ctx.beginPath();
+                                ctx.moveTo(p.x1 || 0, p.y1 || 0);
+                                ctx.lineTo(p.x2 || 100, p.y2 || 100);
+                                ctx.stroke();
+                                break;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Generate video
+        async function generateVideo() {
+            const code = editor.getValue();
+            const { config, frames } = parseScript(code);
+            const canvas = document.getElementById('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = config.width;
+            canvas.height = config.height;
+            
+            const totalFrames = config.duration * config.fps;
+            const stream = canvas.captureStream(config.fps);
+            const mediaRecorder = new MediaRecorder(stream, {
+                mimeType: 'video/webm;codecs=vp9',
+                videoBitsPerSecond: 5000000
+            });
+            
+            const chunks = [];
+            mediaRecorder.ondataavailable = (e) => chunks.push(e.data);
+            mediaRecorder.onstop = () => {
+                videoBlob = new Blob(chunks, { type: 'video/webm' });
+                showStatus('Video generated successfully!', 'success');
+                document.getElementById('downloadBtn').disabled = false;
+                hideProgress();
+            };
+            
+            mediaRecorder.start();
+            showProgress();
+            updateVideoInfo(config, totalFrames);
+            
+            for (let i = 0; i < totalFrames; i++) {
+                renderFrame(ctx, i, frames, config.width, config.height);
+                updateProgress((i / totalFrames) * 100);
+                await new Promise(resolve => setTimeout(resolve, 1000 / config.fps));
+            }
+            
+            mediaRecorder.stop();
+        }
+
+        // UI Helper functions
+        function showStatus(message, type = 'info') {
+            const status = document.getElementById('status');
+            status.className = `alert alert-${type}`;
+            status.textContent = message;
+            status.classList.remove('d-none');
+        }
+
+        function showProgress() {
+            document.getElementById('progressBar').classList.remove('d-none');
+            document.getElementById('status').classList.add('d-none');
+        }
+
+        function hideProgress() {
+            document.getElementById('progressBar').classList.add('d-none');
+        }
+
+        function updateProgress(percent) {
+            const bar = document.querySelector('.progress-bar');
+            bar.style.width = percent + '%';
+            bar.textContent = Math.round(percent) + '%';
+        }
+
+        function updateVideoInfo(config, totalFrames) {
+            document.getElementById('videoInfo').innerHTML = `
+                <strong>Resolution:</strong> ${config.width}x${config.height}<br>
+                <strong>Duration:</strong> ${config.duration}s<br>
+                <strong>Frame Rate:</strong> ${config.fps} fps<br>
+                <strong>Total Frames:</strong> ${totalFrames}
+            `;
+        }
+
+        // Event listeners
+        document.getElementById('generateBtn').addEventListener('click', async () => {
+            try {
+                document.getElementById('generateBtn').disabled = true;
+                document.getElementById('downloadBtn').disabled = true;
+                showStatus('Generating video...', 'info');
+                await generateVideo();
+            } catch (error) {
+                showStatus('Error: ' + error.message, 'danger');
+            } finally {
+                document.getElementById('generateBtn').disabled = false;
+            }
+        });
+
+        document.getElementById('downloadBtn').addEventListener('click', () => {
+            if (videoBlob) {
+                const url = URL.createObjectURL(videoBlob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'video-' + Date.now() + '.webm';
+                a.click();
+                URL.revokeObjectURL(url);
+                showStatus('Video downloaded!', 'success');
+            }
+        });
+    </script>
+</body>
+</html>
